@@ -640,12 +640,18 @@ class QwenOmniAnalyzer:
                 num_chunks = math.ceil(duration / chunk_duration)
                 print(f"\nChunked processing: {num_chunks} chunks of {chunk_duration}s each")
 
-                # Phase 1: Extract all chunks with ffmpeg
+                # Phase 1: Extract all chunks with ffmpeg.
+                # Chunks live inside tmp_dir (in their own subdirectory, so they
+                # can never collide with the downloaded video) — the finally
+                # block's rmtree is what actually cleans them up, including the
+                # sidecar .wav files _prepare_chunk_input writes next to them.
+                chunks_dir = Path(tmp_dir) / "chunks"
+                chunks_dir.mkdir(exist_ok=True)
                 chunk_paths = []
                 for i in range(num_chunks):
                     chunk_start = i * chunk_duration
                     chunk_end = min((i + 1) * chunk_duration, duration)
-                    chunk_path = f"/tmp/chunk_{i}.mp4"
+                    chunk_path = str(chunks_dir / f"chunk_{i}.mp4")
                     print(f"Extracting chunk {i+1}/{num_chunks} ({chunk_start:.1f}s – {chunk_end:.1f}s)")
                     self._extract_video_chunk(video_path, chunk_start, chunk_end, chunk_path)
                     chunk_paths.append((chunk_path, chunk_start, chunk_end))
@@ -676,10 +682,6 @@ class QwenOmniAnalyzer:
                         "analysis": output.outputs[0].text,
                     })
                     print(f"Chunk {i+1}/{num_chunks} complete")
-
-                # Cleanup chunk files
-                for chunk_path, _, _ in chunk_paths:
-                    Path(chunk_path).unlink(missing_ok=True)
 
                 combined_analysis = f"=== VIDEO ANALYSIS ({duration:.1f}s, {num_chunks} chunks) ===\n\n"
                 for i, r in enumerate(chunk_results):
