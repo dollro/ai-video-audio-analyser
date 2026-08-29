@@ -77,6 +77,8 @@ class WhisperXModel:
             (segments, aligned_segments, diarized_segments) when diarize=True.
         """
         import requests
+        import shutil
+        import tempfile
         import whisperx
 
         batch_size = 16
@@ -93,11 +95,20 @@ class WhisperXModel:
         response = requests.get(audio_url)
         response.raise_for_status()
 
-        audio_path = "/tmp/downloaded_input"
-        with open(audio_path, "wb") as f:
-            f.write(response.content)
+        # Download into a per-call temp directory. A fixed path would be shared
+        # by all @modal.concurrent inputs on this container, so simultaneous
+        # transcriptions would overwrite each other's file mid-run — and it would
+        # never be cleaned up. whisperx.load_audio() decodes into an in-memory
+        # array, so the file is dead weight the moment it returns.
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            audio_path = os.path.join(tmp_dir, "downloaded_input")
+            with open(audio_path, "wb") as f:
+                f.write(response.content)
 
-        audio = whisperx.load_audio(audio_path)
+            audio = whisperx.load_audio(audio_path)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
         # 1. Transcribe
         print("Transcribing...")
