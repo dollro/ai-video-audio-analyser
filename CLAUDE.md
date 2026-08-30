@@ -58,7 +58,7 @@ Two Modal classes dispatched based on model series, both using **vLLM** for infe
 - **`QwenVLAnalyzer`** — visual-only, vLLM `LLM()` with `process_vision_info` for multimodal data
 - **`QwenOmniAnalyzer`** — audio+visual, vLLM `LLM()` with tensor parallelism (tp=2) on 2x A100-80GB
 
-Routing logic lives in `main()` and `fastapi_app()`: if `model_config["series"] == "qwen3-omni"` → `QwenOmniAnalyzer`, otherwise → `QwenVLAnalyzer` — but only when `tensor_parallel_size == 1`; both entry points raise before dispatch if a non-Omni model declares `tensor_parallel_size > 1`.
+Routing logic lives in `main()` and `fastapi_app()`: if `model_config["series"] == "qwen3-omni"` → `QwenOmniAnalyzer`, otherwise → `QwenVLAnalyzer` (so `qwen2`, `qwen3` and `qwen3.5` all land in the VL class) — but only when `tensor_parallel_size == 1`; both entry points raise before dispatch if a non-Omni model declares `tensor_parallel_size > 1`.
 
 **Tensor parallelism**: each model in `MODELS` has a `tensor_parallel_size` field, but only two values are actually usable today — `qwen3-omni` models run at tp=2 (2 GPUs) and single-GPU VL models run at tp=1. `qwen3-vl-235b` declares `tensor_parallel_size: 8`, but `QwenVLAnalyzer` is hardcoded to a single A100, and `main()`/`fastapi_app()` reject any non-Omni model with `tensor_parallel_size > 1` ("Multi-GPU VL support is not yet implemented") — there is no working 8-GPU path for it.
 
@@ -85,11 +85,31 @@ Add an entry to the `MODELS` dict in `video-analyser.py`:
     "gpu": "A100",
     "memory": 65536,
     "description": "Short description",
-    "series": "qwen3",  # or "qwen2", "qwen3-omni"
+    "series": "qwen3",  # or "qwen2", "qwen3.5", "qwen3-omni"
     "tensor_parallel_size": 1,  # number of GPUs for vLLM tensor parallelism
     "max_model_len": 32768,
+    # --- all optional, omit to keep the previous behaviour ---
+    "thinking": False,         # only if the chat template has an enable_thinking switch
+    "sampling": {...},         # per-model recommended sampling; may include max_new_tokens
+    "video_size": {...},       # {"longest_edge": ..., "shortest_edge": ...} video token budget
+    "engine_kwargs": {...},    # extra LLM() kwargs, e.g. {"mamba_cache_mode": "align"}
 },
 ```
+
+The four optional keys exist so a new model can carry its own requirements instead
+of each call site knowing them:
+
+- **`thinking`** — `None`/absent means the checkpoint has no switch and no
+  `enable_thinking` kwarg is passed at all. `True`/`False` is the default mode;
+  callers override per request via `thinking=`. Whenever a model thinks, the
+  chain of thought is split off into a separate `reasoning` field.
+- **`sampling`** — merged under caller-supplied values by `resolve_sampling()`;
+  `temperature`/`top_p`/`top_k`/`presence_penalty` default to `None` at every
+  call site, and `None` means "use the model's recommendation".
+- **`video_size`** — overrides the video processor's total token budget via
+  `mm_processor_kwargs["size"]`. `longest_edge` counts pixels across **all**
+  frames, not per frame.
+- **`engine_kwargs`** — splatted into `LLM()`. VL analyzer only.
 
 The `"gpu"` and `"memory"` fields are display-only — they show up in printed/error text and the `/models` endpoint, but they don't provision anything. Real hardware is fixed by the `@app.cls(gpu=...)` decorator: `QwenVLAnalyzer` is always `gpu="A100"` (`video-analyser.py:155-156`) and `QwenOmniAnalyzer` is always `gpu="A100-80GB:2"` (`:377-378`). Changing a MODELS entry's `"gpu"` value changes nothing about the container it runs on.
 
@@ -121,6 +141,9 @@ For a `tensor_parallel_size` of 1, the routing logic in `main()` and `fastapi_ap
 - **`mm_processor_kwargs`** — required in the vLLM input dict for VL models. `process_vision_info(..., return_video_kwargs=True)` returns a third value (`video_kwargs`) that must be passed through. transformers 5.x validates processor kwargs with strict `huggingface_hub` dataclasses, which broke this in two ways after the upgrade: on the Qwen2 (BC) path, qwen-vl-utils returns `fps` as a per-video list (e.g. `[0.996]`), but the strict dataclass requires `int | float | None` — so a single-element list must be unwrapped to its scalar before it reaches the processor. On the Qwen3 path, `process_vision_info(..., return_video_metadata=True)` is used instead, which returns `(frames, metadata)` tuples per video (required by vLLM 0.27's Qwen3-VL parser, which sets `video_needs_metadata=True`) and never puts `fps` in `video_kwargs` at all — it travels inside each video's metadata instead — so the unwrap is a no-op on that path.
 - **Omni audio via explicit content type** — vLLM V1's `use_audio_in_video` in `mm_processor_kwargs` is unreliable (audio embeddings silently dropped). Instead, add a standalone `{"type": "audio", "audio": ...}` content item alongside the video, then call `process_mm_info(messages, use_audio_in_video=False)`. This produces `<|audio_pad|>` tokens in the prompt so the model knows where to attend to audio. The audio item must point at a **pre-extracted WAV file**, not the video container — librosa/soundfile (used internally by `qwen_omni_utils.process_mm_info`) can't decode compressed containers like `.mp4` directly; older librosa fell back to `audioread` for that, but modern librosa dropped the fallback, so passing the video path raises `soundfile.LibsndfileError: Format not recognised`. Extract 16 kHz mono PCM WAV via ffmpeg first (see `_extract_audio_wav`) and pass that path instead.
 - **vLLM shutdown noise** — when Modal tears down the container, vLLM's tensor-parallel workers log `KeyboardInterrupt` and "Engine core proc died unexpectedly". This is cosmetic — all work completes before shutdown. Caused by a race between Modal's container lifecycle and vLLM's multiprocess executor cleanup.
+- **Qwen3.5 is a Mamba/attention hybrid** — vLLM enables prefix caching by default, which selects `mamba_cache_mode="all"`, and `Qwen3_5ForConditionalGeneration` raises `NotImplementedError` on exactly that mode, asking for `"align"`. Hence `"engine_kwargs": {"mamba_cache_mode": "align"}` on the entry. Prefix caching buys little here anyway: in align mode vLLM sets the attention block size to 528 tokens, so shorter prompts get a 0 % hit rate, and there are open upstream bugs around incremental multimodal requests.
+- **Qwen3.5 thinks by default** — its chat template ends the prompt with an *open* `<think>\n` (Qwen3-VL and Qwen2-VL have no `<think>` in their templates at all). Without `enable_thinking=False` the model burns its token budget reasoning, and `output.text` starts mid-thought with only a closing `</think>` in the middle — the opening tag was part of the prompt. `split_reasoning()` therefore splits on the closing tag alone, which also covers Qwen3-Omni-Thinking, where the model writes both tags itself.
+- **Video budget is a total, not a per-frame cap** — `video_preprocessor_config.json` ships a conservative `longest_edge` (25165824 ≈ 12k video tokens) tuned for text and stills, and long videos are silently scaled down to fit it. Qwen's best-practice note recommends 469762048 (≈ 224k video tokens) for hour-scale video, which is why `qwen3.5-9b` pairs it with `max_model_len: 262144`. vLLM 0.27's Qwen3-VL processor honours a `size` override in `mm_processor_kwargs`; note that `max_pixels`/`min_pixels` in the same dict would *overwrite* `longest_edge`/`shortest_edge`, but qwen-vl-utils never puts them there (it returns only `do_sample_frames` and, on the qwen2 path, `fps`).
 - **`enforce_eager=True`** — disables `torch.compile` and CUDA graph capture in vLLM, cutting cold-start time from ~4 min to ~1 min. The ~10-20% per-token generation slowdown is negligible for multimodal workloads where video/audio prefill dominates.
 - WhisperX `large-v2` uses `float16` compute type; change to `int8` if GPU memory is tight.
 - **flash-attn is deliberately not installed** — vLLM 0.27.1 bundles its own `vllm-flash-attn`, and no transformers attention path is used in `video-analyser.py`, so a separate flash-attn build is unnecessary.

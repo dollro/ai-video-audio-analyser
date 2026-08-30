@@ -103,7 +103,7 @@ If diarization is requested without a usable token, `audio-transcript.py` raises
 
 ## Video Analysis
 
-Uses [Qwen2-VL](https://huggingface.co/Qwen/Qwen2-VL-7B-Instruct), [Qwen3-VL](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct), and [Qwen3-Omni](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking) multimodal models.
+Uses [Qwen2-VL](https://huggingface.co/Qwen/Qwen2-VL-7B-Instruct), [Qwen3-VL](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct), [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B), and [Qwen3-Omni](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking) multimodal models.
 
 ### Available models
 
@@ -113,6 +113,7 @@ Uses [Qwen2-VL](https://huggingface.co/Qwen/Qwen2-VL-7B-Instruct), [Qwen3-VL](ht
 | `qwen2-vl-7b` | Qwen2-VL 7B | A100 | Visual only |
 | `qwen3-vl-8b` | Qwen3-VL 8B | A100 | Visual only, strong _(default)_ |
 | `qwen3-vl-235b` | Qwen3-VL 235B | 8× H100 | **Not currently supported** — see below |
+| `qwen3.5-9b` | Qwen3.5 9B | A100 | Visual only, 262K context, long-video tuned |
 | `qwen3-omni-30b-thinking` | Qwen3-Omni 30B | 2× A100-80GB | Audio + Visual + reasoning |
 | `qwen3-omni-30b-instruct` | Qwen3-Omni 30B | 2× A100-80GB | Audio + Visual |
 
@@ -124,9 +125,17 @@ The models fall into two families with fundamentally different capabilities:
 
 **Qwen3-VL (Vision-Language)** — analyzes video frames and text only. No audio processing. Superior visual understanding (OCR, charts, fine details). The 235B variant would be state-of-the-art for pure visual tasks, but it isn't runnable here yet — `QwenVLAnalyzer` is hardcoded to a single GPU and multi-GPU VL support hasn't been implemented.
 
+**Qwen3.5 (Unified)** — one checkpoint for text, images and video; there is no separate `-VL` or `-Instruct` variant, the plain name *is* the post-trained model (`-Base` is the pretrained one). Reuses Qwen3-VL's processor exactly, so it behaves like a VL model here — still no audio. Two things set it apart: a 262K native context paired with a much larger video budget, which is what makes hour-scale video practical, and a thinking mode (see below).
+
 **Qwen3-Omni (Multimodal)** — processes audio and video together natively. Smaller and faster than VL-235B, but understands the relationship between what is said and what is shown. This is the right choice when your video has meaningful audio (speech, music, sound effects).
 
-**Thinking vs Instruct** — The Omni family offers two variants:
+**Thinking vs Instruct** — Qwen3.5 and the Omni family both have a reasoning mode, but they expose it differently.
+
+Qwen3.5 is a *single* checkpoint that **thinks by default**: its chat template ends the prompt inside an open `<think>`, so without intervention the model spends its token budget reasoning. The `qwen3.5-9b` entry therefore ships with thinking **off**, which keeps its output contract identical to the other VL models and makes an A/B against `qwen3-vl-8b` a fair comparison. Turn it on per run with `--thinking`, but raise `max_new_tokens` when you do — at the default 2048 the chain of thought eats the budget and the analysis is truncated or never starts (upstream recommends 32768 for thinking mode).
+
+Whenever a model does think, the chain of thought is returned in a separate `reasoning` field rather than prepended to `analysis`.
+
+The Omni family instead offers two separate checkpoints:
 - **Instruct** _(default)_ answers immediately without a reasoning step. Best for transcription, scene description, and general audio+video understanding. Faster and more token-efficient.
 - **Thinking** uses chain-of-thought reasoning before answering. Better at complex tasks where audio and visual cues need to be connected (e.g. a lecturer pointing at a whiteboard while explaining a formula). Slower per request; both variants run on identical hardware (2× A100-80GB, tp=2) — the difference is reasoning behavior, not memory footprint.
 
@@ -136,6 +145,7 @@ The models fall into two families with fundamentally different capabilities:
 | Highest accuracy for documents, diagrams, complex visuals | `qwen3-vl-8b` _(`qwen3-vl-235b` is not currently runnable)_ |
 | Video with audio — transcription, description, general use | `qwen3-omni-30b-instruct` _(default for Omni)_ |
 | Video with audio — complex reasoning, connecting cues | `qwen3-omni-30b-thinking` |
+| Long video (many minutes to hours), no audio | `qwen3.5-9b` |
 | Fast testing / prototyping | `qwen2-vl-2b` |
 
 > **Tip:** If your video has important audio (speech, narration), always pick an Omni model. The VL models are "deaf" — they will analyze the visuals in detail but have no idea what is being said.
