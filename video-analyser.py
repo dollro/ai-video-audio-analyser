@@ -600,8 +600,8 @@ class QwenOmniAnalyzer:
         self,
         source_path: str,
         out_path: str,
-        start: float = None,
-        duration: float = None,
+        start: Optional[float] = None,
+        duration: Optional[float] = None,
         context: str = "",
     ) -> Optional[str]:
         """Extract a 16 kHz mono PCM WAV audio track from a media file via ffmpeg.

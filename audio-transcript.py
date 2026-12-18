@@ -1,6 +1,7 @@
 import modal
 import json
 import os
+from typing import Optional
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
@@ -56,7 +57,7 @@ class WhisperXModel:
         self,
         audio_url: str,
         diarize: bool = True,
-        language: str = None,
+        language: Optional[str] = None,
         min_speakers: int = 1,
         max_speakers: int = 2,
     ):
@@ -156,7 +157,7 @@ class WhisperXModel:
 @app.local_entrypoint()
 def main(
     audio_url: str,
-    language: str = None,
+    language: Optional[str] = None,
     min_speakers: int = 2,
     max_speakers: int = 3,
     no_diarize: bool = False,
@@ -186,7 +187,9 @@ def main(
     if diarize:
         print(f"Speakers    : {min_speakers}–{max_speakers}")
 
-    output = WhisperXModel().transcribe.remote(
+    # Modal's app.cls() stub returns the _PartialFunction type when the class is
+    # wrapped by @modal.concurrent, so the checker loses the class (runtime is fine).
+    output = WhisperXModel().transcribe.remote(  # pyright: ignore[reportCallIssue]
         audio_url=audio_url,
         diarize=diarize,
         language=language,
