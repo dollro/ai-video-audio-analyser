@@ -1,7 +1,7 @@
-import modal
 import json
 import os
-from typing import Optional
+
+import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
@@ -57,7 +57,7 @@ class WhisperXModel:
         self,
         audio_url: str,
         diarize: bool = True,
-        language: Optional[str] = None,
+        language: str | None = None,
         min_speakers: int = 1,
         max_speakers: int = 2,
     ):
@@ -77,9 +77,10 @@ class WhisperXModel:
             Tuple of (segments, aligned_segments) or
             (segments, aligned_segments, diarized_segments) when diarize=True.
         """
-        import requests
         import shutil
         import tempfile
+
+        import requests
         import whisperx
 
         batch_size = 16
@@ -157,7 +158,7 @@ class WhisperXModel:
 @app.local_entrypoint()
 def main(
     audio_url: str,
-    language: Optional[str] = None,
+    language: str | None = None,
     min_speakers: int = 2,
     max_speakers: int = 3,
     no_diarize: bool = False,

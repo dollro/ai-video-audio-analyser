@@ -1,7 +1,8 @@
-import modal
 import json
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any
+
+import modal
 
 # Configure CUDA environment
 cuda_version = "12.9.0"
@@ -155,7 +156,7 @@ MODELS = {
 }
 
 
-def split_reasoning(text: str) -> tuple[str, Optional[str]]:
+def split_reasoning(text: str) -> tuple[str, str | None]:
     """Split a raw model response into (answer, reasoning).
 
     Thinking checkpoints emit their chain of thought as "<think>...</think>"
@@ -173,7 +174,7 @@ def split_reasoning(text: str) -> tuple[str, Optional[str]]:
     return answer.strip(), reasoning.replace("<think>", "").strip() or None
 
 
-def thinking_kwargs(model_default: Optional[bool], override: Optional[bool] = None) -> Dict[str, Any]:
+def thinking_kwargs(model_default: bool | None, override: bool | None = None) -> dict[str, Any]:
     """Chat-template kwargs for the thinking switch.
 
     Returns {} for checkpoints that have no switch (model_default is None), so a
@@ -185,7 +186,7 @@ def thinking_kwargs(model_default: Optional[bool], override: Optional[bool] = No
     return {"enable_thinking": bool(model_default if override is None else override)}
 
 
-def resolve_sampling(model_config: Dict[str, Any], **overrides) -> Dict[str, Any]:
+def resolve_sampling(model_config: dict[str, Any], **overrides) -> dict[str, Any]:
     """Merge caller-supplied sampling parameters over a model's recommendations.
 
     Every value is optional at the call site: None means "use whatever this
@@ -272,8 +273,8 @@ class QwenVLAnalyzer:
 
     @modal.enter()
     def setup(self):
-        from vllm import LLM
         from transformers import AutoProcessor
+        from vllm import LLM
 
         if self.model_name not in MODELS:
             raise ValueError(f"Model {self.model_name} not found. Available: {list(MODELS.keys())}")
@@ -321,14 +322,14 @@ class QwenVLAnalyzer:
         prompt: str = "Describe this video in detail.",
         max_pixels: int = 360 * 420,
         fps: float = 1.0,
-        max_new_tokens: Optional[int] = None,
-        temperature: Optional[float] = None,
-        top_p: Optional[float] = None,
-        top_k: Optional[int] = None,
-        presence_penalty: Optional[float] = None,
+        max_new_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        presence_penalty: float | None = None,
         temporal_mode: bool = False,
-        thinking: Optional[bool] = None,
-    ) -> Dict[str, Any]:
+        thinking: bool | None = None,
+    ) -> dict[str, Any]:
         """Analyze a video from a public URL.
 
         Args:
@@ -346,12 +347,13 @@ class QwenVLAnalyzer:
             thinking: Run in thinking mode. None uses the model's default. Only
                 Qwen3.5 has this switch; it is ignored for checkpoints without one.
         """
-        import requests
         import tempfile
-        import cv2
         from urllib.parse import urlparse
-        from vllm import SamplingParams
+
+        import cv2
+        import requests
         from qwen_vl_utils import process_vision_info
+        from vllm import SamplingParams
 
         print(f"Downloading video from: {video_url}")
         response = requests.get(video_url, stream=True, timeout=30)
@@ -361,8 +363,7 @@ class QwenVLAnalyzer:
         tmp_dir = tempfile.mkdtemp()
         video_path = str(Path(tmp_dir) / filename)
         with open(video_path, "wb") as tmp_file:
-            for chunk in response.iter_content(chunk_size=8192):
-                tmp_file.write(chunk)
+            tmp_file.writelines(response.iter_content(chunk_size=8192))
 
         try:
             cap = cv2.VideoCapture(video_path)
@@ -544,8 +545,8 @@ class QwenOmniAnalyzer:
 
     @modal.enter()
     def setup(self):
-        from vllm import LLM
         from transformers import AutoProcessor
+        from vllm import LLM
 
         if self.model_name not in MODELS:
             raise ValueError(f"Model {self.model_name} not found. Available: {list(MODELS.keys())}")
@@ -600,10 +601,10 @@ class QwenOmniAnalyzer:
         self,
         source_path: str,
         out_path: str,
-        start: Optional[float] = None,
-        duration: Optional[float] = None,
+        start: float | None = None,
+        duration: float | None = None,
         context: str = "",
-    ) -> Optional[str]:
+    ) -> str | None:
         """Extract a 16 kHz mono PCM WAV audio track from a media file via ffmpeg.
 
         librosa/soundfile (used by qwen_omni_utils.process_mm_info) can't decode
@@ -632,7 +633,7 @@ class QwenOmniAnalyzer:
             cmd += ["-t", str(duration)]
         cmd += ["-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", out_path]
 
-        result = subprocess.run(cmd, capture_output=True)
+        result = subprocess.run(cmd, capture_output=True, check=False)
         if result.returncode != 0:
             print(f"Warning: audio extraction failed{context}: "
                   f"{result.stderr.decode()[-300:]}")
@@ -649,7 +650,7 @@ class QwenOmniAnalyzer:
         fps: float,
         use_audio_in_video: bool,
         original_video_path: str = "",
-        thinking: Optional[bool] = None,
+        thinking: bool | None = None,
     ) -> tuple:
         """Prepare a vLLM input dict for a single video chunk.
 
@@ -724,8 +725,8 @@ class QwenOmniAnalyzer:
         enable_chunking: bool = True,
         chunk_duration: int = 30,
         min_duration_for_chunking: int = 120,
-        thinking: Optional[bool] = None,
-    ) -> Dict[str, Any]:
+        thinking: bool | None = None,
+    ) -> dict[str, Any]:
         """Analyze a video (with audio) from a public URL using Qwen3-Omni.
 
         Args:
@@ -745,13 +746,14 @@ class QwenOmniAnalyzer:
             thinking: Run in thinking mode. None uses the model's default; only
                 the Thinking checkpoint has a switch, Instruct ignores it.
         """
-        import requests
-        import tempfile
-        import cv2
         import math
+        import tempfile
         from urllib.parse import urlparse
-        from vllm import SamplingParams
+
+        import cv2
+        import requests
         from qwen_omni_utils import process_mm_info
+        from vllm import SamplingParams
 
         print(f"Downloading video from: {video_url}")
         response = requests.get(video_url, stream=True, timeout=30)
@@ -761,8 +763,7 @@ class QwenOmniAnalyzer:
         tmp_dir = tempfile.mkdtemp()
         video_path = str(Path(tmp_dir) / filename)
         with open(video_path, "wb") as tmp_file:
-            for chunk in response.iter_content(chunk_size=8192):
-                tmp_file.write(chunk)
+            tmp_file.writelines(response.iter_content(chunk_size=8192))
 
         sampling_params = SamplingParams(
             temperature=temperature,
@@ -788,7 +789,7 @@ class QwenOmniAnalyzer:
                 probe = subprocess.run(
                     ["ffprobe", "-v", "error", "-select_streams", "a",
                      "-show_entries", "stream=codec_type", "-of", "csv=p=0", video_path],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, check=False,
                 )
                 if not probe.stdout.strip():
                     print("Audio: No audio stream found in video, disabling audio processing")
@@ -971,13 +972,13 @@ class QwenOmniAnalyzer:
 @app.local_entrypoint()
 def main(
     video_url: str = "",
-    prompt: Optional[str] = None,
+    prompt: str | None = None,
     model: str = "qwen3-vl-8b",
     fps: float = 1.0,
     max_pixels: int = 360 * 420,
-    temperature: Optional[float] = None,
-    top_p: Optional[float] = None,
-    thinking: Optional[bool] = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    thinking: bool | None = None,
 ):
     """Run video analysis from the command line.
 
@@ -1095,10 +1096,10 @@ def fastapi_app():
         fps: float = 1.0
         max_pixels: int = 360 * 420
         # None => use the model entry's own recommended sampling.
-        temperature: Optional[float] = None
-        top_p: Optional[float] = None
+        temperature: float | None = None
+        top_p: float | None = None
         temporal_mode: bool = True
-        thinking: Optional[bool] = None
+        thinking: bool | None = None
 
     web_app = FastAPI(
         title="Qwen Video Analyzer",
@@ -1144,13 +1145,13 @@ def fastapi_app():
     async def analyze_video_endpoint(request: VideoAnalysisRequest):
         if request.model not in MODELS:
             raise HTTPException(status_code=400, detail=f"Unknown model: {request.model}. Available: {list(MODELS.keys())}")
+        cfg = MODELS[request.model]
+        if cfg["series"] != "qwen3-omni" and cfg.get("tensor_parallel_size", 1) > 1:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model {request.model} requires multi-GPU ({cfg['gpu']}), not yet supported for VL models.",
+            )
         try:
-            cfg = MODELS[request.model]
-            if cfg["series"] != "qwen3-omni" and cfg.get("tensor_parallel_size", 1) > 1:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Model {request.model} requires multi-GPU ({cfg['gpu']}), not yet supported for VL models.",
-                )
             if cfg["series"] == "qwen3-omni":
                 analyzer = QwenOmniAnalyzer(model_name=request.model)
                 return analyzer.analyze_video.remote(
@@ -1176,7 +1177,8 @@ def fastapi_app():
                     temporal_mode=request.temporal_mode,
                     thinking=request.thinking,
                 )
+        # API boundary: a remote failure of any type becomes a 500 carrying its message.
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=500, detail=str(e)) from e
 
     return web_app
