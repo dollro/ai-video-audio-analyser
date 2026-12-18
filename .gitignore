@@ -30,6 +30,10 @@ Thumbs.db
 # Modal
 .modal/
 
+# Agent tooling (local state)
+.claude/
+.superpowers/
+
 # Downloaded media and scratch artifacts
 download
 wget-log*

@@ -47,7 +47,7 @@ modal deploy video-analyser.py
 | `video-analyser.py` | Main video analysis app — Modal image, two analyzer classes, FastAPI web endpoint |
 | `audio-transcript.py` | WhisperX transcription app — Modal image, single model class (accepts audio + video) |
 | `.env.example` | Template for local env vars (MODAL tokens, HF_TOKEN) |
-| `pyproject.toml` | Project metadata and dependencies (managed by uv) |
+|`pyproject.toml`|Local deps for the `modal` CLI, plus a `dev` group (basedpyright, ruff) for editor/agent language servers (managed by uv)|
 
 ## Architecture
 
@@ -127,7 +127,7 @@ For a `tensor_parallel_size` of 1, the routing logic in `main()` and `fastapi_ap
 - Always use `import modal` and qualified names (`modal.App()`, `modal.Image.debian_slim()`)
 - Name Apps, Volumes, Secrets with **kebab-case** (e.g. `qwen-video-analyzer`, `whisper-cache`)
 - Put heavy `import` statements inside functions/methods, not at module level — global scope runs locally too
-- Dependencies belong in Image definitions attached to Functions, not in `pyproject.toml` (which is only for the local `modal` CLI env)
+- Dependencies belong in Image definitions attached to Functions, not in `pyproject.toml` (which is only for the local `modal` CLI env and the `dev` tooling group). Because GPU packages exist only in the images, `[tool.basedpyright]` turns off `reportMissingImports`.
 - GPU strings: `"A100"`, `"A100-80GB"`, `"H100"`, `"H100:8"`, or `["H100", "A100", "any"]` for fallbacks
 - Docs: [modal.com/docs](https://modal.com/docs) | [Examples](https://modal.com/docs/examples) | [Full LLM reference](https://modal.com/llms-full.txt)
 

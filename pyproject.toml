@@ -9,3 +9,16 @@ dependencies = [
     "requests",
     "numpy",
 ]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "ruff>=0.17.8",
+]
+
+# Language server config (used by editors and coding agents, not by Modal).
+# GPU-side packages (vllm, torch, whisperx, ...) live only in the Modal images,
+# so their imports cannot resolve locally.
+[tool.basedpyright]
+typeCheckingMode = "standard"
+reportMissingImports = "none"
